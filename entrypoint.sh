@@ -42,20 +42,21 @@ fi
 # Run Secret Scanning (Trufflehog) if enabled
 if [[ "$INPUT_SECRET_SCANNING_ENABLED" == "true" ]]; then
     echo "Running Secret Scanning with Trufflehog"
-    trufflehog_cmd="trufflehog filesystem "
+    trufflehog_args=(filesystem)
     TRUFFLEHOG_EXCLUDE_FILE=$(mktemp)
     if [[ -n "$TRUFFLEHOG_EXCLUDE_DIR" ]]; then
       IFS=',' read -ra EXCLUDE_DIRS <<< "$TRUFFLEHOG_EXCLUDE_DIR"
       for dir in "${EXCLUDE_DIRS[@]}"; do
         echo "$dir" >> "$TRUFFLEHOG_EXCLUDE_FILE"
       done
-      trufflehog_cmd+=" -x $TRUFFLEHOG_EXCLUDE_FILE"
+      trufflehog_args+=(-x "$TRUFFLEHOG_EXCLUDE_FILE")
     fi
     if [[ -n "$TRUFFLEHOG_RULES" ]]; then
-      trufflehog_cmd+=" --rules $TRUFFLEHOG_RULES"
+      read -ra rule_args <<< "$TRUFFLEHOG_RULES"
+      trufflehog_args+=(--rules "${rule_args[@]}")
     fi
-    trufflehog_cmd+=" --no-verification -j $GITHUB_WORKSPACE > $TEMP_OUTPUT_DIR/trufflehog_output.json"
-    eval $trufflehog_cmd || :
+    trufflehog_args+=(--no-verification -j "$GITHUB_WORKSPACE")
+    trufflehog "${trufflehog_args[@]}" > "$TEMP_OUTPUT_DIR/trufflehog_output.json" || :
 fi
 
 # POSIX-compatible file collection (replace mapfile)
@@ -93,28 +94,27 @@ done
 # Run Bandit on Python files
 if [[ "${#python_files[@]}" -gt 0 && "$INPUT_PYTHON_SAST_ENABLED" == "true" ]]; then
   echo "Running Bandit on Python files: ${python_files[*]}"
-  bandit_cmd="bandit -f json -o $TEMP_OUTPUT_DIR/bandit_output.json ${python_files[*]}"
+  bandit_args=(-f json -o "$TEMP_OUTPUT_DIR/bandit_output.json")
   if [[ -n "$BANDIT_EXCLUDE_DIR" ]]; then
-    bandit_cmd+=" --exclude $BANDIT_EXCLUDE_DIR"
+    bandit_args+=(--exclude "$BANDIT_EXCLUDE_DIR")
   fi
   if [[ -n "$BANDIT_RULES" ]]; then
-    bandit_cmd+=" --skip $BANDIT_RULES"
+    bandit_args+=(--skip "$BANDIT_RULES")
   fi
-  echo $bandit_cmd
-  eval $bandit_cmd || :
+  bandit "${bandit_args[@]}" -- "${python_files[@]}" || :
 fi
 
 # Run Gosec on Go files
 if [[ "${#go_files[@]}" -gt 0 && "$INPUT_GOLANG_SAST_ENABLED" == "true" ]]; then
   echo "Running Gosec on Go files: ${go_files[*]}"
-  gosec_cmd="gosec -fmt json -out $TEMP_OUTPUT_DIR/gosec_output.json ${go_files[*]}"
+  gosec_args=(-fmt json -out "$TEMP_OUTPUT_DIR/gosec_output.json")
   if [[ -n "$GOSEC_EXCLUDE_DIR" ]]; then
-    gosec_cmd+=" -exclude-dir=$GOSEC_EXCLUDE_DIR"
+    gosec_args+=("-exclude-dir=$GOSEC_EXCLUDE_DIR")
   fi
   if [[ -n "$GOSEC_RULES" ]]; then
-    gosec_cmd+=" -severity=$GOSEC_RULES"
+    gosec_args+=("-severity=$GOSEC_RULES")
   fi
-  eval $gosec_cmd || :
+  gosec "${gosec_args[@]}" -- "${go_files[@]}" || :
 fi
 
 # ESLint rules setup (needed for JS/TS SAST)
@@ -196,14 +196,14 @@ fi
 # Run ESLint on JS/TS files
 if [[ "${#js_files[@]}" -gt 0 && "${INPUT_JAVASCRIPT_SAST_ENABLED:-false}" == "true" ]]; then
   echo "Running ESLint on JS/TS files: ${js_files[*]}"
-  eslint_cmd="npx --yes eslint --config $WORKSPACE/eslint.config.mjs ${js_files[*]} --ext .js,.jsx,.ts,.tsx --format json --output-file $TEMP_OUTPUT_DIR/eslint_output.json"
+  eslint_args=(--config "$WORKSPACE/eslint.config.mjs" --ext ".js,.jsx,.ts,.tsx" --format json --output-file "$TEMP_OUTPUT_DIR/eslint_output.json")
   if [[ -n "$ESLINT_EXCLUDE_DIR" ]]; then
     IFS=',' read -ra EXCLUDES <<< "$ESLINT_EXCLUDE_DIR"
     for exclude in "${EXCLUDES[@]}"; do
-      eslint_cmd+=" --ignore-pattern $exclude"
+      eslint_args+=(--ignore-pattern "$exclude")
     done
   fi
-  eval $eslint_cmd || :
+  npx --yes eslint "${eslint_args[@]}" -- "${js_files[@]}" || :
 fi
 
 # Move output files (no-op if already in correct place)
